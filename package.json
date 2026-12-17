@@ -16,6 +16,8 @@
 	"main": "main.js",
 	"icon": "path.join(__dirname, 'icon.ico')",
 	"scripts": {
+		"build-room": "tsc && rollup build/editor/main.js --file website/beepbox_editor.min.js --format iife --name beepbox --context exports --intro \"const OFFLINE = false;\" --plugin @rollup/plugin-node-resolve",
+		"multiplayer": "npm run build-room && node server/relay.js",
 		"build": "npm run build-synth && npm run build-player && npm run build-editor",
 		"build-synth": "bash ./compile_beepbox_synth.sh",
 		"build-player": "bash ./compile_beepbox_player.sh",
@@ -41,8 +43,8 @@
 		"typescript": "^5.4.5"
 	},
 	"dependencies": {
-		"@types/jquery": "^3.5.5",
-		"@types/select2": "^4.0.53",
+		"@types/jquery": "^3.5.34",
+		"@types/select2": "^4.0.63",
 		"imperative-html": "^0.1.0",
 		"select2": "^4.0.13"
 	}

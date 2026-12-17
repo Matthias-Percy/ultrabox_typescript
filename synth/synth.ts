@@ -7843,7 +7843,8 @@ class InstrumentState {
             eqFilterVolume = Math.min(3.0, eqFilterVolume);
         }
 
-        const mainInstrumentVolume: number = Synth.instrumentVolumeToVolumeMult(instrument.volume);
+        const monitorGain = synth.monitorSolo >= 0 && synth.monitorSolo !== channelIndex ? 0 : (synth.monitorGains[channelIndex] ?? 1);
+        const mainInstrumentVolume: number = Synth.instrumentVolumeToVolumeMult(instrument.volume) * monitorGain;
         this.mixVolume = mainInstrumentVolume /** envelopeStarts[InstrumentAutomationIndex.mixVolume]*/;
         let mixVolumeEnd: number = mainInstrumentVolume /** envelopeEnds[  InstrumentAutomationIndex.mixVolume]*/;
 
@@ -8192,6 +8193,9 @@ class ChannelState {
 }
 
 export class Synth {
+    // Monitoring only. Kept out of song serialization and offline exports.
+    public monitorGains: number[] = [];
+    public monitorSolo: number = -1;
 
     private syncSongState(): void {
         const channelCount: number = this.song!.getChannelCount();

@@ -7,6 +7,7 @@ import "./style"; // Import for the side effects, there's no exports.
 import {SongEditor} from "./SongEditor";
 import {NotePin, Note, Pattern, Instrument, Channel, Song, Synth} from "../synth/synth";
 import {SongDocument} from "./SongDocument";
+import {getOrCreateSessionUI} from "./MultiplayerPrompt";
 import {ExportPrompt} from "./ExportPrompt";
 import {ChangePreset} from "./changes";
 
@@ -14,6 +15,7 @@ import {ChangePreset} from "./changes";
 //namespace beepbox {
 const doc: SongDocument = new SongDocument();//debug only
 const editor: SongEditor = new SongEditor(doc);//same as above
+getOrCreateSessionUI(doc);
 // const doc: SongDocument = new SongDocument();
 // const editor: SongEditor = new SongEditor(doc);
 const beepboxEditorContainer: HTMLElement = document.getElementById("beepboxEditorContainer")!;

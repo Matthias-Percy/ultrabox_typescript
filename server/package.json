@@ -1,0 +1,13 @@
+{
+  "name": "ultrabox-relay",
+  "version": "1.0.0",
+  "description": "Local WebSocket relay server for UltraBox multiplayer",
+  "type": "commonjs",
+  "main": "relay.js",
+  "scripts": {
+    "start": "node relay.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

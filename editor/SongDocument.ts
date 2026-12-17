@@ -12,6 +12,7 @@ import { Preferences } from "./Preferences";
 import { Change } from "./Change";
 import { ChangeNotifier } from "./ChangeNotifier";
 import { ChangeSong, setDefaultInstruments, discardInvalidPatternInstruments, ChangeHoldingModRecording} from "./changes";
+import { MultiplayerClient } from "./MultiplayerClient";
 
 interface HistoryState {
 	canUndo: boolean;
@@ -51,6 +52,8 @@ export class SongDocument {
 	public addedEnvelope: boolean = false;
 	public currentPatternIsDirty: boolean = false;
 	public modRecordingHandler: () => void;
+	public multiplayer!: MultiplayerClient;
+	private _sharingQueued = false;
 	
 	private static readonly _maximumUndoHistory: number = 300;
 	private _recovery: SongRecovery = new SongRecovery();
@@ -125,6 +128,28 @@ export class SongDocument {
 		
 		this._validateDocState();
 		this.performance = new SongPerformance(this);
+		this.multiplayer = new MultiplayerClient(
+			() => this.song.toBase64String(),
+			(hash: string) => this.applyRemoteHash(hash),
+		);
+	}
+
+	// Apply a song hash received from a remote peer without pushing to undo history.
+	public applyRemoteHash(hash: string): void {
+		if (this.synth.recording) return;
+		const muted = this.song.channels.map(channel => channel.muted);
+		try {
+			new ChangeSong(this, hash);
+			this.song.channels.forEach((channel, i) => channel.muted = !!muted[i]);
+		} catch (e) {
+			return; // Ignore corrupt/invalid hashes from the network
+		}
+		const state = this._getHistoryState();
+		if (state != null) {
+			this._replaceState(state, this.song.toBase64String());
+		}
+		this.forgetLastChange();
+		this.notifier.notifyWatchers();
 	}
 		
 	public toggleDisplayBrowserUrl() {
@@ -213,6 +238,7 @@ export class SongDocument {
 	}
 		
 	private _whenHistoryStateChanged = (): void => {
+		const closingRoom = this.prompt === "multiplayer" && this.multiplayer.status === "connected";
 		if (this.synth.recording) {
 			// Changes to the song while it's recording to could mess up the recording so just abort the recording.
 			this.performance.abortRecording();
@@ -254,7 +280,8 @@ export class SongDocument {
 		this._sequenceNumber = state.sequenceNumber;
 		this.prompt = state.prompt;
 		try {
-			new ChangeSong(this, this._getHash());
+			if (closingRoom) this._replaceState(state, this.song.toBase64String());
+			else new ChangeSong(this, this._getHash());
 		} catch (error) {
 			errorAlert(error);
 		}
@@ -377,6 +404,15 @@ export class SongDocument {
 			this._recentChange = change;
 			this._stateShouldBePushed = this._stateShouldBePushed || !replace;
 			this._recordedNewSong = this._recordedNewSong || newSong;
+			// Background tabs may defer history updates. Capture each completed
+			// transaction before another socket message can replace the song.
+			if (this.multiplayer?.status === "connected" && !this._sharingQueued) {
+				this._sharingQueued = true;
+				queueMicrotask(() => {
+					this._sharingQueued = false;
+					this.multiplayer.sendUpdate(this.song.toBase64String());
+				});
+			}
 			if (!this._waitingToUpdateState) {
 				// Defer updating the url/history until all sequenced changes have
 				// committed and the interface has rendered the latest changes to
@@ -400,11 +436,13 @@ export class SongDocument {
 	}
 		
 	public undo(): void {
+		if (!this.prompt && this.multiplayer.status === "connected") return this.multiplayer.stepHistory(false);
 		const state: HistoryState | null = this._getHistoryState();
 		if (state == null || state.canUndo) this._back();
 	}
 		
 	public redo(): void {
+		if (!this.prompt && this.multiplayer.status === "connected") return this.multiplayer.stepHistory(true);
 		this._forward();
 	}
 		

@@ -1,5 +1,7 @@
 # UltraBox
 
+On Windows, double-click [Start-UltraBox.bat](UB-Multiplayer-Start/Start-UltraBox.bat) for multiplayer. See the [room and hosting guide](MULTIPLAYER.md) for LAN invites, public HTTPS hosting and tests.
+
 UltraBox is an online tool for sketching and sharing instrumental music.
 You can find it [here](https://ultraabox.github.io).
 It is a modification of [JummBox](https://github.com/jummbus/jummbox), which inturn is a modification of the [original BeepBox](https://beepbox.co).

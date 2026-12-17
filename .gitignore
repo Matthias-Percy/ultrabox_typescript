@@ -2,6 +2,8 @@
 .DS_Store
 .vs
 /node_modules
+/server/node_modules/
+/server/projects/
 /website/**/beepbox*.js
 /website/**/beepbox*.js.map
 /website/beepbox_offline.html
