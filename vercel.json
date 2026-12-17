@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "npm run build",
-  "outputDirectory": "website",
+  "buildCommand": "npm run build && node scripts/copy-public.cjs",
+  "outputDirectory": "public",
   "rewrites": [
     { "source": "/ws", "destination": "/api/ws" },
     { "source": "/rooms", "destination": "/api/ws" }

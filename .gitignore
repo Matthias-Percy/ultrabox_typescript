@@ -18,3 +18,4 @@
 /**/*.html.bak
 /build
 /to_deploy/
+/public/
