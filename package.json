@@ -47,6 +47,7 @@
 		"@types/jquery": "^3.5.34",
 		"@types/select2": "^4.0.63",
 		"imperative-html": "^0.1.0",
-		"select2": "^4.0.13"
+		"select2": "^4.0.13",
+		"ws": "^8.18.0"
 	}
 }
