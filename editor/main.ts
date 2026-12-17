@@ -10,6 +10,7 @@ import {SongDocument} from "./SongDocument";
 import {getOrCreateSessionUI} from "./MultiplayerPrompt";
 import {ExportPrompt} from "./ExportPrompt";
 import {ChangePreset} from "./changes";
+import "select2";
 
 
 //namespace beepbox {

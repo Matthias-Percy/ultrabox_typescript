@@ -1,10 +1,12 @@
 // Copyright (c) 2012-2022 John Nesky and contributing authors, distributed under the MIT license, see accompanying the LICENSE.md file.
 
-import { Dictionary, DictionaryArray, EnvelopeType, InstrumentType, Transition, Chord, Envelope, Config } from "../synth/SynthConfig";
+import { Dictionary, DictionaryArray, EnvelopeType, InstrumentType, Transition, Chord, Envelope, Config, sampleLoadEvents, SampleLoadedEvent } from "../synth/SynthConfig";
 import { ColorConfig } from "../editor/ColorConfig";
+import { EditorConfig } from "../editor/EditorConfig";
 import { NotePin, Note, Pattern, Instrument, Channel, Synth } from "../synth/synth";
 import { oscilloscopeCanvas } from "../global/Oscilloscope";
 import { HTML, SVG } from "imperative-html/dist/esm/elements-strict";
+import { MediaSessionIntegration } from "../global/MediaSession";
 
 	const {a, button, div, h1, input, canvas} = HTML;
 	const {svg, circle, rect, path} = SVG;
@@ -214,12 +216,20 @@ const stop2: SVGStopElement = SVG.stop({ "stop-color": "orange", offset: "90%" }
 const stop3: SVGStopElement = SVG.stop({ "stop-color": "red", offset: "100%" });
 const gradient: SVGGradientElement = SVG.linearGradient({ id: "volumeGrad2", gradientUnits: "userSpaceOnUse" }, stop1, stop2, stop3);
 const defs: SVGDefsElement = SVG.defs({}, gradient);
-const volumeBarContainer: SVGSVGElement = SVG.svg({ style: `touch-action: none; overflow: hidden; margin: auto;`, width: "160px", height: "10px", preserveAspectRatio: "none" },
+const volumeBarContainer: SVGSVGElement = SVG.svg({ style: `touch-action: none; overflow: hidden; margin: auto; width: 100%;`, width: "160px", height: "10px", preserveAspectRatio: "none" },
 	defs,
 	outVolumeBarBg,
 	outVolumeBar,
 	outVolumeCap,
 );
+
+const sampleLoadingBar: HTMLDivElement = div({ style: `width: 0%; height: 100%; background-color: ${ColorConfig.sampleLoaded};` });
+const sampleFailedBar: HTMLDivElement = div({ style: `width: 0%; height: 100%; background-color: ${ColorConfig.sampleFailed};` });
+const sampleLoadingBarContainer: HTMLDivElement = div({ style: `overflow: hidden; margin: auto; width: 90%; height: 5px; display: flex; background-color: ${ColorConfig.indicatorSecondary};` },
+	sampleLoadingBar,
+	sampleFailedBar,
+);
+
 document.body.appendChild(visualizationContainer);
 document.body.appendChild(
 		div({style: `flex-shrink: 0; height: 20vh; min-height: 22px; max-height: 70px; display: flex; align-items: center;`},
@@ -228,7 +238,10 @@ document.body.appendChild(
 		volumeIcon,
 		volumeSlider,
 		zoomButton,
-		volumeBarContainer,
+		div({ style: "display: flex; flex-direction: column;" },
+			volumeBarContainer,
+			sampleLoadingBarContainer,
+		),
 		oscilloscope.canvas, //make it auto remove itself later
 		titleText,
 		editLink,
@@ -315,6 +328,7 @@ function hashUpdatedExternally(): void {
 				case "song":
 					loadSong(value, true);
 					if (synth.song) {
+						document.title = synth.song.title + " - " + EditorConfig.versionDisplayName;
 						titleText.textContent = synth.song.title;
 					}
 					break;
@@ -394,6 +408,12 @@ function animateVolume(useOutVolumeCap: number, historicOutCap: number): void {
 	outVolumeCap.setAttribute("x", "" + (8 + Math.min(144, historicOutCap * 144)));
 }
 
+function updateSampleLoadingBar(e: SampleLoadedEvent): void {
+	sampleLoadingBar.style.width = `${e.computeSamplesLoadedPercentage()}%`;
+	sampleFailedBar.style.width = `${e.computeSamplesFailedPercentage()}%`;
+	sampleLoadingBarContainer.title = `Out of ${e.totalSamples} samples, ${e.samplesLoaded} loaded, and ${e.samplesFailed} did not load`;
+}
+
 function onTogglePlay(): void {
 	if (synth.song != null) {
 		if (animationRequest != null) cancelAnimationFrame(animationRequest);
@@ -401,12 +421,14 @@ function onTogglePlay(): void {
 		if (synth.playing) {
 			synth.pause();
 			volumeUpdate();
+			mediaSessionIntegration.pauseMediaSession();
 		} else {
 			synth.play();
 			setLocalStorage("playerId", id);
 			animate();
 			clearInterval(pauseIfAnotherPlayerStartsHandle!);
 			pauseIfAnotherPlayerStartsHandle = setInterval(pauseIfAnotherPlayerStarts, 100);
+			mediaSessionIntegration.playMediaSession();
 		}
 	}
 	renderPlayButton();
@@ -481,7 +503,7 @@ function renderPlayhead(): void {
 		if (notesFlashWhenPlayed) {
 			const playheadBar: number = Math.floor(synth.playhead);
 			const modPlayhead: number = synth.playhead - playheadBar;
-			const partsPerBar: number = synth.song.beatsPerBar * Config.partsPerBeat;
+			const partsPerBar: number = synth.song.partsPerPattern;
 			const noteFlashElementsForThisBar: SVGPathElement[] = noteFlashElementsPerBar[playheadBar];
 
 			if (noteFlashElementsForThisBar != null && playheadBar !== currentNoteFlashBar) {
@@ -550,7 +572,7 @@ function renderTimeline(): void {
 	timeline.style.height = timelineHeight + "px";
 		
 	const barWidth: number = timelineWidth / synth.song.barCount;
-	const partWidth: number = barWidth / (synth.song.beatsPerBar * Config.partsPerBeat);
+	const partWidth: number = barWidth / (synth.song.partsPerPattern);
 
 		const wavePitchHeight: number = (timelineHeight-1) / windowPitchCount;
 		const drumPitchHeight: number =  (timelineHeight-1) / Config.drumCount;
@@ -673,6 +695,7 @@ function onKeyPressed(event: KeyboardEvent): void {
 	switch (event.keyCode) {
 		case 70: // first bar
 			synth.playhead = 0;
+			synth.resetEffects();
 			synth.computeLatestModValues();
 			renderPlayhead();
 			event.preventDefault();
@@ -684,12 +707,14 @@ function onKeyPressed(event: KeyboardEvent): void {
 			break;
 		case 219: // left brace
 			synth.goToPrevBar();
+			synth.resetEffects();
 			synth.computeLatestModValues();
 			renderPlayhead();
 			event.preventDefault();
 			break;
 		case 221: // right brace
 			synth.goToNextBar();
+			synth.resetEffects();
 			synth.computeLatestModValues();
 			renderPlayhead();
 			event.preventDefault();
@@ -703,6 +728,47 @@ function onKeyPressed(event: KeyboardEvent): void {
 			break;
 	}
 }
+
+const mediaSessionIntegration: MediaSessionIntegration = new MediaSessionIntegration();
+
+mediaSessionIntegration._onMediaSessionPlay = () => {
+	if (!synth.playing) onTogglePlay();
+}
+mediaSessionIntegration._onMediaSessionPause = () => {
+	if (synth.playing) onTogglePlay();
+}
+mediaSessionIntegration._onMediaSessionStop = () => {
+	if (synth.playing) onTogglePlay();
+	// F keybind behavior
+	synth.playhead = 0;
+	synth.resetEffects();
+	synth.computeLatestModValues();
+	renderPlayhead();
+}
+mediaSessionIntegration._onMediaSessionSeekBackward = () => {
+	// left brace behavior
+	synth.goToPrevBar();
+	synth.resetEffects();
+	synth.computeLatestModValues();
+	renderPlayhead();
+}
+mediaSessionIntegration._onMediaSessionSeekForward = () => {
+	// right brace behavior
+	synth.goToNextBar();
+	synth.resetEffects();
+	synth.computeLatestModValues();
+	renderPlayhead();
+}
+mediaSessionIntegration._onMediaSessionSeekTo = () => {
+	// H keybind behavior
+	// @TODO: test this
+	synth.goToBar(Math.floor(synth.playhead));
+	synth.snapToBar();
+	synth.resetEffects();
+	synth.computeLatestModValues();
+	renderPlayhead();
+}
+mediaSessionIntegration.updateMediaSessionTitle(synth.song?.title);
 
 function onCopyClicked(): void {
 	// Set as any to allow compilation without clipboard types (since, uh, I didn't write this bit and don't know the proper types library) -jummbus
@@ -761,6 +827,7 @@ zoomButton.addEventListener("click", onToggleZoom);
 copyLink.addEventListener("click", onCopyClicked);
 shareLink.addEventListener("click", onShareClicked);
 window.addEventListener("hashchange", hashUpdatedExternally);
+sampleLoadEvents.addEventListener("sampleloaded", (event) => updateSampleLoadingBar(event));
 
 hashUpdatedExternally();
 renderLoopIcon();

@@ -1,6 +1,6 @@
-mkdir to_deploy -p
-mkdir to_deploy/player -p
-mkdir to_deploy/theme_resources -p
+mkdir -p to_deploy
+mkdir -p to_deploy/player
+mkdir -p to_deploy/theme_resources
 
 cp website/beepbox_editor.min.js to_deploy/
 # TODO: see if something can be done about the bugs the service worker causes
@@ -27,6 +27,8 @@ cp website/nintaribox_samples.js to_deploy/player
 cp website/index.html to_deploy/
 cp website/favicon.ico to_deploy/
 cp website/icon_maskable_192.png to_deploy/
+cp website/silence.mp3 to_deploy/
+cp website/silence.mp3 to_deploy/player
 cp website/404.html to_deploy/
 cp website/404.html to_deploy/player/
 cp website/credits.html to_deploy/
@@ -36,5 +38,5 @@ cp website/sample_extractor.html to_deploy/
 cp website/beepbox_synth.min.js to_deploy/
 cp website/synth_example.html to_deploy/
 
-cp website/player/* to_deploy/player/ -r
-cp website/theme_resources/* to_deploy/theme_resources/ -r
+cp -R website/player/* to_deploy/player/
+cp -R website/theme_resources/* to_deploy/theme_resources/

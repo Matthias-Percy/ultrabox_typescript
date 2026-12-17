@@ -1,6 +1,6 @@
 // Copyright (c) 2012-2022 John Nesky and contributing authors, distributed under the MIT license, see accompanying the LICENSE.md file.
 
-import { startLoadingSample, sampleLoadingState, SampleLoadingState, sampleLoadEvents, SampleLoadedEvent, SampleLoadingStatus, loadBuiltInSamples, Dictionary, DictionaryArray, toNameMap, FilterType, SustainType, EnvelopeType, InstrumentType, EffectType, EnvelopeComputeIndex, Transition, Unison, Chord, Vibrato, Envelope, AutomationTarget, Config, getDrumWave, drawNoiseSpectrum, getArpeggioPitchIndex, performIntegralOld, getPulseWidthRatio, effectsIncludeTransition, effectsIncludeChord, effectsIncludePitchShift, effectsIncludeDetune, effectsIncludeVibrato, effectsIncludeNoteFilter, effectsIncludeDistortion, effectsIncludeBitcrusher, effectsIncludePanning, effectsIncludeChorus, effectsIncludeEcho, effectsIncludeReverb, OperatorWave } from "./SynthConfig";
+import { startLoadingSample, sampleLoadingState, SampleLoadingState, sampleLoadEvents, SampleLoadedEvent, SampleLoadingStatus, loadBuiltInSamples, Dictionary, DictionaryArray, toNameMap, FilterType, SustainType, EnvelopeType, InstrumentType, EffectType, EnvelopeComputeIndex, Transition, Unison, Chord, Vibrato, Envelope, AutomationTarget, Config, getDrumWave, drawNoiseSpectrum, getArpeggioPitchIndex, performIntegralOld, getPulseWidthRatio, effectsIncludeTransition, effectsIncludeChord, effectsIncludePitchShift, effectsIncludeDetune, effectsIncludeVibrato, effectsIncludeNoteFilter, effectsIncludeDistortion, effectsIncludeBitcrusher, effectsIncludePanning, effectsIncludeChorus, effectsIncludeEcho, effectsIncludeReverb, OperatorWave, bundledSamplePacks } from "./SynthConfig";
 import { Preset, EditorConfig } from "../editor/EditorConfig";
 import { scaleElementsByFactor, inverseRealFourierTransform } from "./FFT";
 import { Deque } from "./Deque";
@@ -553,7 +553,7 @@ export class Pattern {
         }
 
         if (patternObject["notes"] && patternObject["notes"].length > 0) {
-            const maxNoteCount: number = Math.min(song.beatsPerBar * Config.partsPerBeat * (isModChannel ? Config.modCount : 1), patternObject["notes"].length >>> 0);
+            const maxNoteCount: number = Math.min(song.partsPerPattern * (isModChannel ? Config.modCount : 1), patternObject["notes"].length >>> 0);
 
             // TODO: Consider supporting notes specified in any timing order, sorting them and truncating as necessary.
             //let tickClock: number = 0;
@@ -605,7 +605,7 @@ export class Pattern {
                         size = ((pointObject["forMod"] | 0) > 0) ? Math.round(pointObject["volume"] | 0) : Math.max(0, Math.min(volumeCap, Math.round((pointObject["volume"] | 0) * volumeCap / 100)));
                     }
 
-                    if (time > song.beatsPerBar * Config.partsPerBeat) continue;
+                    if (time > song.partsPerPattern) continue;
                     if (note.pins.length == 0) {
                         //if (time < noteClock) continue;
                         note.start = time;
@@ -1818,8 +1818,10 @@ export class Instrument {
         }
         if (effectsIncludeChord(this.effects)) {
             instrumentObject["chord"] = this.getChord().name;
-            instrumentObject["fastTwoNoteArp"] = this.fastTwoNoteArp;
-            instrumentObject["arpeggioSpeed"] = this.arpeggioSpeed;
+            if (this.getChord() === Config.chords.dictionary["arpeggio"]) {
+                instrumentObject["fastTwoNoteArp"] = this.fastTwoNoteArp;
+                instrumentObject["arpeggioSpeed"] = this.arpeggioSpeed;
+            }
         }
         if (effectsIncludePitchShift(this.effects)) {
             instrumentObject["pitchShiftSemitones"] = this.pitchShift;
@@ -1982,7 +1984,9 @@ export class Instrument {
             }
         } else if (this.type == InstrumentType.fm || this.type == InstrumentType.fm6op) {
             const operatorArray: Object[] = [];
-            for (const operator of this.operators) {
+            const operatorCount: number = Config.operatorCount + (this.type === InstrumentType.fm6op ? 2 : 0);
+            for (let operatorIndex: number = 0; operatorIndex < operatorCount; operatorIndex++) {
+                const operator: Operator = this.operators[operatorIndex];
                 operatorArray.push({
                     "frequency": Config.operatorFrequencies[operator.frequency].name,
                     "amplitude": operator.amplitude,
@@ -2855,6 +2859,7 @@ export class Song {
     private static readonly _variant = 0x75; //"u" ~ ultrabox
 
     public title: string;
+    public titleNotifier: Function[] = [];
     public scale: number;
     public scaleCustom: boolean[] = [];
     public key: number;
@@ -2889,6 +2894,10 @@ export class Song {
         } else {
             this.initToDefault(true);
         }
+    }
+
+    public get partsPerPattern() {
+        return this.beatsPerBar * Config.partsPerBeat;
     }
 
     // Returns the ideal new note volume when dragging (max volume for a normal note, a "neutral" value for mod notes based on how they work)
@@ -3019,7 +3028,7 @@ export class Song {
         this.patternInstruments = false;
 
         this.title = "Untitled";
-        document.title = this.title + " - " + EditorConfig.versionDisplayName;
+        this.titleNotifier.forEach(o => o());
 
         if (andResetChannels) {
             this.pitchChannelCount = 3;
@@ -3663,10 +3672,10 @@ export class Song {
                         curPart = note.end;
                     }
 
-                    if (curPart < this.beatsPerBar * Config.partsPerBeat + (+isModChannel)) {
+                    if (curPart < this.partsPerPattern + (+isModChannel)) {
                         bits.write(2, 0); // rest
                         if (isModChannel) bits.write(1, 0); // positive offset
-                        bits.writePartDuration(this.beatsPerBar * Config.partsPerBeat + (+isModChannel) - curPart);
+                        bits.writePartDuration(this.partsPerPattern + (+isModChannel) - curPart);
                     }
                 } else {
                     bits.write(1, 0);
@@ -3806,26 +3815,28 @@ export class Song {
                     sampleLoadingState.urlTable = {};
                     sampleLoadingState.totalSamples = 0;
                     sampleLoadingState.samplesLoaded = 0;
+                    sampleLoadingState.samplesFailed = 0;
                     sampleLoadEvents.dispatchEvent(new SampleLoadedEvent(
                         sampleLoadingState.totalSamples,
-                        sampleLoadingState.samplesLoaded
+                        sampleLoadingState.samplesLoaded,
+                        sampleLoadingState.samplesFailed
                     ));
                     for (const url of compressed_array) {
-                        if (url.toLowerCase() === "legacysamples") {
+                        if (url.toLowerCase() === bundledSamplePacks.legacy) {
                             if (!willLoadLegacySamples) {
                                 willLoadLegacySamples = true;
                                 customSampleUrls.push(url);
                                 loadBuiltInSamples(0);
                             }
                         } 
-                        else if (url.toLowerCase() === "nintariboxsamples") {
+                        else if (url.toLowerCase() === bundledSamplePacks.nintaribox) {
                             if (!willLoadNintariboxSamples) {
                                 willLoadNintariboxSamples = true;
                                 customSampleUrls.push(url);
                                 loadBuiltInSamples(1);
                             }
                         }
-                        else if (url.toLowerCase() === "mariopaintboxsamples") {
+                        else if (url.toLowerCase() === bundledSamplePacks.mariopaintbox) {
                             if (!willLoadMarioPaintboxSamples) {
                                 willLoadMarioPaintboxSamples = true;
                                 customSampleUrls.push(url);
@@ -3901,7 +3912,7 @@ export class Song {
                 // Length of song name string
                 var songNameLength = (base64CharCodeToInt[compressed.charCodeAt(charIndex++)] << 6) + base64CharCodeToInt[compressed.charCodeAt(charIndex++)];
                 this.title = decodeURIComponent(compressed.substring(charIndex, charIndex + songNameLength));
-                document.title = this.title + " - " + EditorConfig.versionDisplayName;
+                this.titleNotifier.forEach(o => o());
 
                 charIndex += songNameLength;
             } break;
@@ -4406,11 +4417,11 @@ export class Song {
                     }
                 }
                 else if (fromGoldBox && !beforeFour && beforeSix) {
-                    if (document.URL.substring(document.URL.length - 13).toLowerCase() != "legacysamples") {
+                    if (document.URL.substring(document.URL.length - 13).toLowerCase() != bundledSamplePacks.legacy) {
                             if (!willLoadLegacySamplesForOldSongs) {
                                 willLoadLegacySamplesForOldSongs = true;
                                 Config.willReloadForCustomSamples = true;
-                                EditorConfig.customSamples = ["legacySamples"];
+                                EditorConfig.customSamples = [bundledSamplePacks.legacy];
                                 loadBuiltInSamples(0);
                             }
                     }
@@ -5096,11 +5107,11 @@ export class Song {
                     //is it more useful to save base64 characters or url length?
                     const chipWaveForCompat = base64CharCodeToInt[compressed.charCodeAt(charIndex++)];
                     if ((chipWaveForCompat + 62) > 85) {
-                        if (document.URL.substring(document.URL.length - 13).toLowerCase() != "legacysamples") {
+                        if (document.URL.substring(document.URL.length - 13).toLowerCase() != bundledSamplePacks.legacy) {
                             if (!willLoadLegacySamplesForOldSongs) {
                                 willLoadLegacySamplesForOldSongs = true;
                                 Config.willReloadForCustomSamples = true;
-                                EditorConfig.customSamples = ["legacySamples"];
+                                EditorConfig.customSamples = [bundledSamplePacks.legacy];
                                 loadBuiltInSamples(0);
                             }
                         }
@@ -5536,7 +5547,7 @@ export class Song {
                         const newNotes: Note[] = newPattern.notes;
                         let noteCount: number = 0;
                         // Due to arbitrary note positioning, mod channels don't end the count until curPart actually exceeds the max
-                        while (curPart < this.beatsPerBar * Config.partsPerBeat + (+isModChannel)) {
+                        while (curPart < this.partsPerPattern + (+isModChannel)) {
 
                             const useOldShape: boolean = bits.read(1) == 1;
                             let newNote: boolean = false;
@@ -5722,7 +5733,7 @@ export class Song {
                                     }
                                 }
 
-                                curPart = validateRange(0, this.beatsPerBar * Config.partsPerBeat, note.end);
+                                curPart = validateRange(0, this.partsPerPattern, note.end);
                             }
                         }
                         newNotes.length = noteCount;
@@ -6083,9 +6094,11 @@ export class Song {
         sampleLoadingState.urlTable = {};
         sampleLoadingState.totalSamples = 0;
         sampleLoadingState.samplesLoaded = 0;
+        sampleLoadingState.samplesFailed = 0;
         sampleLoadEvents.dispatchEvent(new SampleLoadedEvent(
             sampleLoadingState.totalSamples,
-            sampleLoadingState.samplesLoaded
+            sampleLoadingState.samplesLoaded,
+            sampleLoadingState.samplesFailed
         ));
     }
 
@@ -6211,21 +6224,21 @@ export class Song {
                 const customSampleUrls: string[] = [];
                 const customSamplePresets: Preset[] = [];
                 for (const url of customSamples) {
-                    if (url.toLowerCase() === "legacysamples") {
+                    if (url.toLowerCase() === bundledSamplePacks.legacy) {
                         if (!willLoadLegacySamples) {
                             willLoadLegacySamples = true;
                             customSampleUrls.push(url);
                             loadBuiltInSamples(0);
                         }
                     } 
-                    else if (url.toLowerCase() === "nintariboxsamples") {
+                    else if (url.toLowerCase() === bundledSamplePacks.nintaribox) {
                         if (!willLoadNintariboxSamples) {
                             willLoadNintariboxSamples = true;
                             customSampleUrls.push(url);
                             loadBuiltInSamples(1);
                         }
                     }
-                    else if (url.toLowerCase() === "mariopaintboxsamples") {
+                    else if (url.toLowerCase() === bundledSamplePacks.mariopaintbox) {
                         if (!willLoadMarioPaintboxSamples) {
                             willLoadMarioPaintboxSamples = true;
                             customSampleUrls.push(url);
@@ -6492,7 +6505,7 @@ export class Song {
                 Song._restoreChipWaveListToDefault();
 
                 loadBuiltInSamples(0);
-                EditorConfig.customSamples = ["legacySamples"];
+                EditorConfig.customSamples = [bundledSamplePacks.legacy];
             } else {
                 // We don't need to load the legacy samples, but we may have
                 // leftover samples in memory. If we do, clear them.
@@ -8742,8 +8755,28 @@ export class Synth {
                                         foundMod = true;
                                         // Need to re-sort the notes by start time to make the next part much less painful.
                                         pattern.notes.sort(function (a, b) { return (a.start == b.start) ? a.pitches[0] - b.pitches[0] : a.start - b.start; });
-                                        for (const note of pattern.notes) {
+                                        for (let noteIndex: number = 0; noteIndex < pattern.notes.length; noteIndex++) {
+                                            const note: Note = pattern.notes[noteIndex];
                                             if (note.pitches[0] == (Config.modCount - 1 - mod)) {
+                                                if (
+                                                    noteIndex + 1 < pattern.notes.length
+                                                    && note.pitches[0] === pattern.notes[noteIndex + 1].pitches[0]
+                                                    && note.start === pattern.notes[noteIndex + 1].start
+                                                ) {
+                                                    // TODO: This is a kludge to prevent the computed song length from becoming negative.
+                                                    //
+                                                    // The assumption in the addition below is that `currentPart <= note.start`, but it won't be the case if there are
+                                                    // e.g. two notes on top of each other at the same pitch, which was present in at least one issue report we've seen.
+                                                    //
+                                                    // At the time of writing this comment, the cause for that note overlap is unknown (presumably some issue in the editor).
+                                                    // In the meantime, it's easy to paper over this, and crucially, it won't destructively change any songs out there.
+                                                    // Once the actual issue is fixed, overlaps like this probably should be normalized away at song reading/writing time instead.
+                                                    //
+                                                    // This is likely an issue in JummBox as well, though there it doesn't seem to prevent audio exporting,
+                                                    // presumably because of the higher minimum value for tempo.
+                                                    continue;
+                                                }
+
                                                 // Compute samples up to this note
                                                 totalSamples += (Math.min(partsInBar - currentPart, note.start - currentPart)) * Config.ticksPerPart * this.getSamplesPerTickSpecificBPM(prevTempo);
 
@@ -11428,7 +11461,10 @@ export class Synth {
             const data: Float32Array = synth.tempMonoInstrumentSampleBuffer!;
             const wave: Float32Array = instrumentState.wave!;
             const volumeScale: number = instrumentState.volumeScale;
-            const waveLength: number = (aliases && instrumentState.type == 8) ? wave.length : wave.length - 1;
+
+            // For all but aliasing custom chip, the first sample is duplicated at the end, so don't double-count it.
+            const waveLength: number = (aliases && instrumentState.type == InstrumentType.customChipWave) ? wave.length : wave.length - 1;
+
             let chipWaveLoopEnd: number = Math.max(0, Math.min(waveLength, instrumentState.chipWaveLoopEnd));
             let chipWaveLoopStart: number = Math.max(0, Math.min(chipWaveLoopEnd - 1, instrumentState.chipWaveLoopStart));
 			// @TODO: This is where to set things up for the release loop mode.
@@ -11668,7 +11704,7 @@ export class Synth {
                     if (chipWaveCompletionB > 0) {
                         inputSample += lastWaveB * completionFadeB;
                     } else {
-                        inputSample += waveB;
+                        inputSample += waveB * unisonSign;
                     }
                 }
                 else {
@@ -11754,7 +11790,7 @@ export class Synth {
         const wave: Float32Array = instrumentState.wave!;
         const volumeScale = instrumentState.volumeScale;
 
-        const waveLength = (aliases && instrumentState.type == 8) ? wave.length : wave.length - 1;
+        const waveLength = (aliases && instrumentState.type == InstrumentType.customChipWave) ? wave.length : wave.length - 1;
 
         const unisonSign: number = tone.specialIntervalExpressionMult * instrumentState.unisonSign;
         if (instrumentState.unisonVoices == 1 && instrumentState.unisonSpread == 0 && !instrumentState.chord!.customInterval) tone.phases[1] = tone.phases[0];
